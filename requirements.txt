@@ -1,9 +1,9 @@
 --extra-index-url https://download.pytorch.org/whl/cpu
-torch==2.5.1+cpu
-torchvision==0.20.1+cpu
-timm>=0.9.12
-opencv-python-headless>=4.8
-numpy<2.2
+torch
+torchvision
+timm
+opencv-python-headless
+numpy
 Pillow
-streamlit>=1.30
-gdown>=5.1
+streamlit
+gdown
