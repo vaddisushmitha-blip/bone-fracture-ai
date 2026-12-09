@@ -1,12 +1,9 @@
-torch>=2.1
-torchvision>=0.16
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.5.1+cpu
+torchvision==0.20.1+cpu
 timm>=0.9.12
-opencv-python>=4.8
-numpy
-pandas
-scikit-learn
-matplotlib
-seaborn
-streamlit>=1.30
+opencv-python-headless>=4.8
+numpy<2.2
 Pillow
-fpdf2
+streamlit>=1.30
+gdown>=5.1
