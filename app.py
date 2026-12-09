@@ -25,8 +25,7 @@ def download_weights():
     for name, link in DRIVE_LINKS.items():
         path = os.path.join(C.OUT_DIR, name)
         if not os.path.exists(path):
-            gdown.download(link, path, quiet=False, fuzzy=True)
-
+                        gdown.download(link, path, quiet=False)
 
 @st.cache_resource
 def load_models():
