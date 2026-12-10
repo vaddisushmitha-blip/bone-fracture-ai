@@ -8,16 +8,48 @@ from dataset import eval_tf
 from dncnn import load_dncnn
 from model import FusionNet, gradcam, locate, overlay
 from preprocess import preprocess_image
-from xray_check import looks_like_xray
 
 st.set_page_config(page_title="Bone Fracture Detection", layout="wide")
 
 
+# Model files live on Google Drive (too big for GitHub). Paste the share links here.
+DRIVE_LINKS = {
+    "best_fusion.pth": "https://drive.google.com/file/d/1zgt3BIjOFJvYgMPAM7mCbjgkLFAHUBXA/view?usp=sharing",
+}
+
+
+@st.cache_resource
+def download_weights():
+    import os, gdown
+    os.makedirs(C.OUT_DIR, exist_ok=True)
+    for name, link in DRIVE_LINKS.items():
+        path = os.path.join(C.OUT_DIR, name)
+        if not os.path.exists(path):
+            gdown.download(link, path, quiet=False)
+
+
 @st.cache_resource
 def load_models():
-    ck = torch.load(f"{C.OUT_DIR}/best_fusion.pth", map_location="cpu")
+    download_weights()
+    import os
+    if os.path.exists("dncnn.pth"):          # small DnCNN file kept in the GitHub repo root
+        C.DNCNN_WEIGHTS = "dncnn.pth"
+    ck = torch.load(f"{C.OUT_DIR}/best_fusion.pth", map_location="cpu", weights_only=False)
     m = FusionNet(ck["arch"], pretrained=False); m.load_state_dict(ck["state"]); m.eval()
     return load_dncnn("cpu"), m, ck["classes"]
+
+
+def looks_like_xray(rgb):
+    """Simple check: X-rays are grey (almost no colour) and have real contrast."""
+    r, g, b = [rgb[..., i].astype(np.float32) for i in range(3)]
+    rg, yb = np.abs(r - g), np.abs(0.5 * (r + g) - b)
+    colourfulness = np.sqrt(rg.std()**2 + yb.std()**2) + 0.3 * np.sqrt(rg.mean()**2 + yb.mean()**2)
+    gray = 0.299 * r + 0.587 * g + 0.114 * b
+    if colourfulness > 15:
+        return False, "This looks like a colour photo, not an X-ray."
+    if gray.std() < 15:
+        return False, "This image is almost blank (no contrast). Please upload a clear X-ray."
+    return True, ""
 
 
 st.title("Multi-Region Bone Fracture Detection")
@@ -28,16 +60,16 @@ up = st.file_uploader("Upload an X-ray image", type=["png", "jpg", "jpeg", "webp
 if up:
     dncnn, model, classes = load_models()
     try:
-        pil = Image.open(up); pil.load()
+        rgb = np.array(Image.open(up).convert("RGB"))
     except Exception:
         st.error("This image could not be opened. Please save it as PNG or JPG and upload again.")
         st.stop()
-    ok, why = looks_like_xray(pil)
+    ok, why = looks_like_xray(rgb)
     if not ok:
-        st.image(pil, caption="Uploaded image", width=300)
-        st.error(f"INVALID IMAGE: {why} Please upload a bone X-ray.")
+        st.image(rgb, caption="Uploaded image", width=300)
+        st.error(f"Invalid image: {why} Please upload a bone X-ray.")
         st.stop()
-    gray = np.array(pil.convert("L"))
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     stages = preprocess_image(gray, dncnn)
     x = eval_tf(Image.fromarray(stages["enhanced"])).unsqueeze(0)
     fi = classes.index("fractured")
