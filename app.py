@@ -39,17 +39,35 @@ def load_models():
     return load_dncnn("cpu"), m, ck["classes"]
 
 
+@st.cache_resource
+def load_xray_checker():
+    """CLIP model (open_clip ViT-B-32) used only to check: is this image an X-ray or not?"""
+    import open_clip
+    clip, _, pre = open_clip.create_model_and_transforms("ViT-B-32", pretrained="laion2b_s34b_b79k")
+    clip.eval()
+    tok = open_clip.get_tokenizer("ViT-B-32")
+    xray = ["an x-ray image of human bones", "a medical radiograph of a hand",
+            "a medical radiograph of a leg or foot", "an x-ray of a wrist or arm"]
+    other = ["a black and white photo of a person", "a black and white photo of a street or landscape",
+             "a photo of an object", "a screenshot or document with text", "a drawing or cartoon",
+             "a colour photograph", "a photo of a hand", "a CT or MRI scan"]
+    with torch.no_grad():
+        t = clip.encode_text(tok(xray + other))
+        t = t / t.norm(dim=-1, keepdim=True)
+    return clip, pre, t, len(xray)
+
+
 def looks_like_xray(rgb):
-    """Simple check: X-rays are grey (almost no colour) and have real contrast."""
-    r, g, b = [rgb[..., i].astype(np.float32) for i in range(3)]
-    rg, yb = np.abs(r - g), np.abs(0.5 * (r + g) - b)
-    colourfulness = np.sqrt(rg.std()**2 + yb.std()**2) + 0.3 * np.sqrt(rg.mean()**2 + yb.mean()**2)
-    gray = 0.299 * r + 0.587 * g + 0.114 * b
-    if colourfulness > 15:
-        return False, "This looks like a colour photo, not an X-ray."
-    if gray.std() < 15:
-        return False, "This image is almost blank (no contrast). Please upload a clear X-ray."
-    return True, ""
+    """Returns (is_xray, xray_probability)."""
+    if rgb.astype(np.float32).std() < 15:          # blank / single-colour image
+        return False, 0.0
+    clip, pre, t, n = load_xray_checker()
+    with torch.no_grad():
+        v = clip.encode_image(pre(Image.fromarray(rgb)).unsqueeze(0))
+        v = v / v.norm(dim=-1, keepdim=True)
+        p = (100 * v @ t.T).softmax(-1)[0]
+    xp = float(p[:n].sum())
+    return xp >= 0.5, xp
 
 
 st.title("Multi-Region Bone Fracture Detection")
@@ -64,10 +82,10 @@ if up:
     except Exception:
         st.error("This image could not be opened. Please save it as PNG or JPG and upload again.")
         st.stop()
-    ok, why = looks_like_xray(rgb)
+    ok, xp = looks_like_xray(rgb)
     if not ok:
         st.image(rgb, caption="Uploaded image", width=300)
-        st.error(f"Invalid image: {why} Please upload a bone X-ray.")
+        st.error("Invalid image: this does not look like an X-ray. Please upload a bone X-ray image.")
         st.stop()
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     stages = preprocess_image(gray, dncnn)
