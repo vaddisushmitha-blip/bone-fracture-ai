@@ -39,11 +39,6 @@ def load_models():
     return load_dncnn("cpu"), m, ck["classes"]
 
 
-REGIONS = {"Hand": "a hand", "Finger": "fingers", "Wrist": "a wrist", "Forearm": "a forearm",
-           "Elbow": "an elbow", "Shoulder": "a shoulder", "Hip / Pelvis": "a hip and pelvis", "Knee": "a knee",
-           "Leg": "a lower leg", "Ankle": "an ankle", "Foot": "a foot", "Spine": "a spine", "Chest": "a chest"}
-
-
 @st.cache_resource
 def load_xray_checker():
     """CLIP model (open_clip ViT-B-32) used only to check: is this image an X-ray or not?"""
@@ -59,28 +54,25 @@ def load_xray_checker():
     with torch.no_grad():
         t = clip.encode_text(tok(xray + other))
         t = t / t.norm(dim=-1, keepdim=True)
-        r = clip.encode_text(tok([f"an x-ray of {d}" for d in REGIONS.values()]))
-        r = r / r.norm(dim=-1, keepdim=True)
-    return clip, pre, t, len(xray), r
+    return clip, pre, t, len(xray)
 
 
 def looks_like_xray(rgb):
-    """Returns (is_xray, xray_probability, region_name, region_probability)."""
+    """Returns (is_xray, xray_probability)."""
     if rgb.astype(np.float32).std() < 15:          # blank / single-colour image
-        return False, 0.0, None, 0.0
-    clip, pre, t, n, r = load_xray_checker()
+        return False, 0.0
+    clip, pre, t, n = load_xray_checker()
     with torch.no_grad():
         v = clip.encode_image(pre(Image.fromarray(rgb)).unsqueeze(0))
         v = v / v.norm(dim=-1, keepdim=True)
         p = (100 * v @ t.T).softmax(-1)[0]
-        pr = (100 * v @ r.T).softmax(-1)[0]
-    k = int(pr.argmax())
-    return float(p[:n].sum()) >= 0.5, float(p[:n].sum()), list(REGIONS)[k], float(pr[k])
+    xp = float(p[:n].sum())
+    return xp >= 0.5, xp
 
 
 st.title("Multi-Region Bone Fracture Detection")
 st.caption("Research prototype by Team C13. Not a medical diagnosis.")
-region_choice = st.selectbox("Bone region", ["Auto-detect"] + list(REGIONS))
+region = st.selectbox("Bone region (optional)", ["Not specified", "Hand", "Finger", "Wrist", "Arm", "Leg", "Foot"])
 up = st.file_uploader("Upload an X-ray image", type=["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "avif", "jfif"])
 
 if up:
@@ -90,16 +82,12 @@ if up:
     except Exception:
         st.error("This image could not be opened. Please save it as PNG or JPG and upload again.")
         st.stop()
-    ok, xp, auto_region, rp = looks_like_xray(rgb)
+    ok, xp = looks_like_xray(rgb)
     if not ok:
         st.image(rgb, caption="Uploaded image", width=300)
         st.error("Invalid image: this does not look like an X-ray. Please upload a bone X-ray image.")
         st.stop()
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
-    if region_choice == "Auto-detect":
-        region = f"{auto_region} (auto-detected, {rp*100:.0f}%" + (", low confidence)" if rp < 0.4 else ")")
-    else:
-        region = f"{region_choice} (selected by user)"
     stages = preprocess_image(gray, dncnn)
     x = eval_tf(Image.fromarray(stages["enhanced"])).unsqueeze(0)
     fi = classes.index("fractured")
@@ -132,3 +120,4 @@ if up:
     st.download_button("Download report", report, file_name="fracture_report.txt")
     buf = io.BytesIO(); Image.fromarray(vis).save(buf, "PNG")
     st.download_button("Download heatmap", buf.getvalue(), file_name="gradcam.png")
+
