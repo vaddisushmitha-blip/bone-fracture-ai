@@ -7,3 +7,4 @@ numpy
 Pillow
 streamlit
 gdown
+open_clip_torch
